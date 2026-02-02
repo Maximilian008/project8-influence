@@ -1,0 +1,517 @@
+% ICML-style report template (single-file) adapted to your text.
+
+% If your Overleaf project uses a different ICML year style file, replace icml2024 accordingly (for example, icml2025).
+
+\documentclass[10pt]{article}
+
+
+
+% --- ICML style file ---
+
+\usepackage[accepted]{icml2025} % <-- change to icml2025 / icml2023 if your template differs
+
+
+
+% --- Standard packages ---
+
+\usepackage[utf8]{inputenc} % for pdfLaTeX compatibility
+
+\usepackage[T1]{fontenc}
+
+\usepackage{microtype}
+
+\usepackage{graphicx}
+
+\usepackage{booktabs}
+
+\usepackage{amsmath, amssymb}
+
+\usepackage{hyperref}
+
+\usepackage{xcolor}
+
+\usepackage{enumitem}
+
+\usepackage{placeins}
+
+
+
+
+
+\icmltitlerunning{Detecting Synthetic Label Noise with TracIn Self-Influence}
+
+
+
+
+
+\begin{document}
+
+
+
+\twocolumn[
+
+\icmltitle{Detecting Synthetic Label Noise with TracIn Self-Influence:\\A Comparative Study on Logistic Regression and MLPs}
+
+
+
+\begin{icmlauthorlist}
+
+\icmlauthor{Maximilian Liesenk\"otter}{affil1}
+
+\end{icmlauthorlist}
+
+
+
+\icmlaffiliation{affil1}{University of Trento, Italy}
+
+\icmlcorrespondingauthor{Maximilian Liesenk\"otter}{m.liesenkotter@studenti.unitn.it}
+
+
+
+\vskip 0.3in
+
+]
+
+
+
+\printAffiliationsAndNotice  % remove the {} if you need ICML notices
+
+
+
+\begin{abstract}
+
+
+
+Label noise impairs supervised learning and can obscure model behavior. Influence-based methods quantify the impact of individual training examples on learning, providing a principled approach for identifying problematic datapoints. This study evaluates Captum’s TracInCPFast on FashionMNIST with increasing levels of synthetic symmetric label noise in the training set. Logistic regression and a one-hidden-layer multilayer perceptron (MLP) are compared to assess whether noisy examples are more influential than clean ones. Using TracIn self-influence (train-on-train), separability between noisy and clean samples is measured via AUC, distributional gaps, top-$K$ enrichment, and effect size with permutation tests. Across both architectures and all non-zero noise rates, noisy samples consistently receive higher self-influence scores and are overrepresented among the most influential points. In a dataset size sweep (5,000 to 60,000), AUC increases with dataset size, and no clear plateau is observed within this range.
+
+\end{abstract}
+
+
+
+\section{Introduction}
+
+Supervised learning pipelines generally assume label correctness; however, real-world datasets often contain mislabeled examples due to annotation errors, ambiguity, or automated labeling. Even moderate levels of label noise can reduce predictive performance and compromise model reliability. Identifying likely mislabeled training points for filtering or relabeling is a practical mitigation strategy.
+
+
+
+A classical approach is influence functions (IF), which estimate how upweighting a single training example would change model parameters and downstream loss \cite{KohLiang2017}. However, many IF formulations require second-order information, such as Hessian inverses, which can be challenging to compute for deep networks. TracIn provides a scalable alternative by approximating influence through gradient similarity along the training trajectory using checkpoints, avoiding explicit Hessians \cite{Pruthi2020TracIn}.
+
+
+
+\textbf{Research question.} Do synthetically corrupted (noisy) training examples exhibit greater influence than clean ones? This question is evaluated for logistic regression and an MLP using Captum’s TracInCPFast \cite{CaptumTracInTutorial}.
+
+
+
+\textbf{Design choices.} FashionMNIST is selected as a standard, well-controlled 10-class benchmark where synthetic label noise can be precisely defined and inspected. No data augmentation is applied, ensuring that changes in influence scores are attributable to label corruption rather than additional stochasticity. Noise rates $\{0.0,0.1,0.2,0.4\}$ are chosen to span a moderate-to-high corruption range while maintaining visible trends across runs. Self-influence (train-on-train) is used because it scales to full training sets and directly supports dataset auditing without requiring a separate target set; influence on validation/test loss is reserved for future work.
+
+
+
+\textbf{Contributions.}
+
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=2pt]
+
+  \item An end-to-end pipeline for training models under controlled noise, computing TracIn self-influence, and aggregating results.
+
+  \item A systematic comparison of influence-based noise detection across model classes (LogReg vs.\ MLP) and noise rates.
+
+  \item Multiple complementary evaluation metrics (AUC, gaps, top-$K$ enrichment, effect sizes with permutation tests) and a dataset-size scaling sweep.
+
+\end{itemize}
+
+
+
+\section{Related Work (brief)}
+
+\textbf{Example-based explanations.} Influence methods are a form of example-based interpretability: instead of attributing predictions to input features, they identify which \emph{training instances} most affect a model's behavior \cite{CourseXAISlides}.
+
+\textbf{Influence functions.} Classical influence functions approximate parameter changes from upweighting one sample and propagate these to changes in loss; Hessian-based IF (often attributed to \citet{KohLiang2017}) are a canonical reference point. These methods are theoretically appealing but can be computationally heavy for large, non-convex models.
+
+
+
+\textbf{TracIn.} TracIn \cite{Pruthi2020TracIn} approximates influence using gradients at multiple checkpoints, replacing second-order computations with a sum of gradient inner products over training iterates. This makes it practical for modern deep learning pipelines and has been used for debugging and data quality tasks.
+
+
+
+\textbf{Noisy label detection.} Numerous approaches detect label noise using loss dynamics, model agreement, confident learning, or influence-based metrics. This work specifically examines whether Captum’s TracIn implementation provides a robust separation signal between noisy and clean training points under controlled synthetic noise \cite{CaptumTracInTutorial}.
+
+
+
+\section{Methods}
+
+\subsection{Dataset and Preprocessing}
+I use FashionMNIST \cite{Xiao2017FashionMNIST}, consisting of $28\times28$ grayscale images across 10 classes (60,000 training images, 10,000 test images). Inputs are converted to tensors via \texttt{ToTensor()} with no additional augmentation to isolate the impact of label noise.
+
+I create train/validation/test splits by random subsampling with a fixed seed (no stratification). Concretely, I permute the \textit{training} set and take the first 5,000 indices for training and the next 1,000 for validation; train\_size denotes the effective training count excluding the fixed 1,000 validation points (if train\_size + val\_size exceeds 60,000, the training subset is shrunk to keep validation fixed, so the maximum effective train size is 59,000). I independently sample 1,000 indices from the \textit{test} set without replacement; validation and test labels remain clean throughout.
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=2pt]
+  \item Train subset size: 5,000 (main sweep; size-sweep up to 60,000)
+  \item Validation subset size: 1,000
+  \item Test subset size: 1,000
+\end{itemize}
+
+
+
+\subsection{Synthetic Label Noise}
+
+\textbf{Symmetric random label noise} is injected into the training split only. For a given noise rate $\eta \in \{0.0, 0.1, 0.2, 0.4\}$, an $\eta$ fraction of training indices is randomly selected, and their labels are replaced with a uniformly sampled \emph{different} class label. This procedure ensures that the corrupted label is not identical to the original label.
+
+
+
+The training indices, noisy labels, and an \texttt{is\_noisy} mask are stored in \texttt{noise\_payload.pt}. This payload is reused for influence computation to ensure consistency between training and influence estimation.
+
+
+
+\subsection{Models}
+
+Two architectures are compared:
+
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=2pt]
+
+  \item \textbf{Logistic Regression (LogReg).} A single linear layer on flattened $28\times28$ inputs ($784\rightarrow 10$), trained with cross-entropy.
+
+  \item \textbf{Multilayer Perceptron (MLP).} A one-hidden-layer MLP with hidden size 256, ReLU activation, and a linear output layer ($784\rightarrow 256\rightarrow 10$).
+
+\end{itemize}
+
+These models are selected to represent two qualitatively distinct regimes: convex/linear versus non-linear representation learning.
+
+
+
+\subsection{Influence Estimation with TracInCPFast}
+
+Captum’s TracInCPFast \cite{CaptumTracInTutorial} is used to compute \textbf{self-influence} for each training example. TracIn approximates the influence of a training point $x_i$ on another point $x_j$ by summing gradient inner products over checkpoints:
+
+\begin{equation}
+\mathrm{TracIn}(i,j) \approx \sum_{t \in T} \nabla_{\theta}\ell(x_i;\theta_t)^{\top}\nabla_{\theta}\ell(x_j;\theta_t).
+\end{equation}
+
+Unit checkpoint weights (no learning-rate weighting) are used, consistent with the Captum setup.
+
+Self-influence corresponds to $i=j$, which effectively accumulates (checkpointed) gradient norm contributions:
+
+\begin{equation}
+\mathrm{SelfInfluence}(i) \approx \sum_{t \in T} \left\lVert\nabla_{\theta}\ell(x_i;\theta_t)\right\rVert^{2}.
+\end{equation}
+
+Mislabeled examples are typically more difficult to fit consistently, often producing larger gradients throughout training, which in turn increases self-influence.
+
+
+
+\textbf{Implementation details.} The last linear layer is passed as \texttt{final\_fc\_layer}, \texttt{CrossEntropyLoss(reduction="sum")} is used, and all checkpoint paths \texttt{epoch\_*.pt} plus \texttt{final.pt} are supplied. The checkpoint load function returns a constant weight of 1.0 (no learning-rate reweighting). Influence is computed on CPU to avoid device mismatch (recorded as \texttt{infl\_device=cpu} in \texttt{results/plots/overview/summary.csv}). TracIn’s batch size is 2048 by default for influence computation.
+
+
+
+\textbf{Remark (clarifying terminology).} The project prompt uses the term ``Influence Functions''. TracIn is influence-based and often discussed alongside influence functions, but it is not Hessian-based IF; it approximates influence via checkpointed gradients rather than $H^{-1}$.
+
+
+
+\section{Experimental Setup}
+
+\subsection{Training Protocol}
+
+For each noise rate and random seed, both models are trained and checkpoints are saved at the end of every epoch, as required for TracIn. Training is conducted using cross-entropy loss and the Adam optimizer.
+
+
+
+Hyperparameters (as used in the main experiments):
+
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=2pt]
+
+  \item LogReg: epochs 5, learning rate $1\times 10^{-2}$
+
+  \item MLP: epochs 8, learning rate $1\times 10^{-3}$, hidden size 256
+
+  \item Batch size (training): 128
+
+  \item Optimizer: Adam; no weight decay, no scheduler, no early stopping
+
+  \item Checkpoint frequency: every epoch; a final checkpoint is also saved
+
+\end{itemize}
+
+
+
+Predictive performance is evaluated on the clean validation and test sets to contextualize the impact of label noise on model generalization.
+
+For the main sweep this produces 6 checkpoints for LogReg (5 epochs + final) and 9 checkpoints for MLP (8 epochs + final), matching \texttt{infl\_num\_checkpoints} in \texttt{results/plots/overview/summary.csv}.
+
+
+
+\subsection{Multiple Runs and Random Seeds}
+
+Multiple random seeds are used to assess stability. The code initializes Python \texttt{random}, NumPy, and PyTorch random number generators with a shared seed; no additional deterministic flags are set. Results are reported as mean $\pm$ standard deviation over the available seeds, which in the main sweep are $\{0,1,2,3,4\}$, as recorded in the overview and top-$K$ summaries.
+
+
+
+\subsection{Size Sweep (Scaling)}
+
+To test robustness with respect to data quantity, the pipeline is repeated for training subset sizes of 5,000, 10,000, 20,000, 40,000, and 60,000. The analysis examines whether influence-based noise separability stabilizes beyond a certain sample size.
+
+
+
+\section{Evaluation Metrics}
+
+Influence-based noise detection is treated as a ranking and separation problem: specifically, whether influence scores systematically assign higher values to noisy points.
+
+
+
+\textbf{AUC (ROC-AUC).} I compute ROC-AUC for classifying a training point as noisy using its self-influence score. AUC is threshold-free and robust to class imbalance (the noisy fraction equals the noise rate).
+
+
+
+\textbf{Mean/Median Gap.} I compute
+
+\begin{equation}
+\Delta \mu = \mu_{\mathrm{noisy}} - \mu_{\mathrm{clean}}, \quad
+\Delta \mathrm{med} = \mathrm{median}_{\mathrm{noisy}} - \mathrm{median}_{\mathrm{clean}}.
+\end{equation}
+
+These quantify separation in the raw score distributions and provide interpretability beyond AUC.
+
+
+
+\textbf{Top-$K$ Enrichment.} I rank training points by self-influence and compute the fraction of noisy points among the top-$K$ (with $K\in\{50,100,200\}$). I report enrichment as:
+
+\begin{equation}
+\mathrm{Enrichment}@K = \frac{\mathrm{frac\_noisy\_in\_top}K}{\mathrm{base\_noise\_rate}}.
+\end{equation}
+
+Values $>1$ indicate noisy points are overrepresented among highly influential points.
+
+
+
+\textbf{Effect Size + Significance.} I compute Cohen’s $d$ between noisy and clean influence distributions and estimate significance via permutation tests (2,000 permutations; alternative = noisy $>$ clean).
+
+
+
+\textbf{Baseline.} As a simple comparator, I also rank examples by final-epoch per-example training loss (noisy labels) and report AUC.
+
+
+
+\section{Results}
+
+\subsection{Main Question: Are Noisy Examples More Influential?}
+
+For both models and all non-zero noise levels, noisy training points consistently receive higher self-influence scores than clean points. For $\eta \in \{0.1,0.2,0.4\}$, AUC remains well above chance for both models (Table~\ref{tab:main}): LogReg $0.903\pm0.002$, $0.872\pm0.004$, $0.797\pm0.016$; MLP $0.911\pm0.005$, $0.892\pm0.003$, $0.842\pm0.003$. At $\eta=0.0$, AUC is undefined because there are no noisy points. As a control, a random-score ranking at $\eta=0.1$ (seed 0) yields AUC $=0.483$, close to chance (0.5). A per-example training-loss baseline is stronger (AUC $0.975\pm0.003$ / $0.982\pm0.004$ at $\eta=0.1$ for LogReg/MLP), reflecting example hardness, while self-influence captures checkpoint-aggregated training-trajectory impact.
+
+
+
+\textbf{Distributional gaps.} Mean and median gaps are positive across runs, indicating the effect is not an artifact of a specific threshold. The MLP typically shows larger gaps than LogReg, suggesting stronger separation under non-linear representation learning.
+
+
+
+\textbf{Top-$K$ enrichment.} Noisy points are strongly enriched among the most influential examples (Figure~\ref{fig:enrichment} / Table~\ref{tab:main}); at $\eta=0.1$, Enrichment@50 is 7.200 (LogReg) and 8.000 (MLP), and the corresponding Noise@100 fractions are $0.694\pm0.054$ (LogReg) and $0.758\pm0.044$ (MLP).
+
+
+
+\textbf{Effect sizes and permutation tests.} Cohen’s $d$ indicates large separation between noisy and clean influence distributions (Table~\ref{tab:main}). Permutation tests (2,000 permutations; alternative = noisy $>$ clean) yield $p<0.001$ for all non-zero noise settings. With 2,000 permutations, the smallest attainable p-value is $1/(2000+1)\approx 0.0005$; we therefore report $p<0.001$.
+
+
+
+\subsection{Model Comparison: LogReg vs.\ MLP}
+
+Both models exhibit the same qualitative trend; however, the MLP tends to produce larger mean and median gaps, stronger top-$K$ enrichment, and slightly higher AUC at moderate noise levels (Table~\ref{tab:main}). These differences may reflect capacity and optimization effects that amplify gradient-norm accumulation under label mismatch, rather than indicating a fundamental qualitative difference in the influence signal.
+
+
+
+\subsection{Effect of Noise Rate on Separability and Accuracy}
+
+As anticipated, predictive performance (test accuracy) declines with increasing label noise. For LogReg, test accuracy decreases from $0.774\pm0.016$ at $\eta=0.1$ to $0.667\pm0.048$ at $\eta=0.4$; for MLP, it decreases from $0.804\pm0.009$ to $0.784\pm0.014$ across the same range. Influence-based separability remains strong at moderate noise but degrades at high corruption ($\eta=0.4$), where many labels are incorrect and the learning signal becomes less coherent. Notably, even when classification accuracy decreases, the influence-based ranking remains informative for identifying problematic points.
+
+
+
+\subsection{Size Sweep: How Do Metrics Change with Data Size?}
+
+Across dataset sizes from 5,000 to 60,000, AUC increases monotonically for all noise levels in both models. For LogReg, AUC at $\eta=0.1$ rises from 0.903 (5k) to 0.924 (60k), and at $\eta=0.4$ from 0.796 (5k) to 0.842 (60k). For MLP, AUC at $\eta=0.1$ rises from 0.912 (5k) to 0.967 (60k), and at $\eta=0.4$ from 0.840 (5k) to 0.931 (60k). Within the tested range, no plateau is observed under a strict $\Delta$AUC$<0.01$ criterion between successive sizes; therefore, increasing performance is reported rather than a specific stability threshold. Complete size-sweep summaries are stored under \texttt{results/size\_sweep/**/plots/overview/summary.csv}.
+
+
+
+\begin{table}[t]
+
+\centering
+
+\caption{Main results (mean $\pm$ std over seeds 0--4) from \texttt{results/plots/FINAL\_results\_table.csv}.}
+
+\label{tab:main}
+
+\setlength{\tabcolsep}{4pt}
+
+\renewcommand{\arraystretch}{1.05}
+
+\resizebox{\columnwidth}{!}{%
+
+\begin{tabular}{llcccc}
+
+\toprule
+
+Model & Noise $\eta$ & AUC & $\Delta\mu$ & Enrich@50 & Cohen's $d$ \\
+
+\midrule
+
+LogReg & 0.1 & $0.903\pm0.002$ & $1127.236\pm28.401$ & $7.200\pm0.632$ & $2.056\pm0.029$ \\
+
+LogReg & 0.2 & $0.872\pm0.004$ & $945.209\pm39.899$ & $4.080\pm0.396$ & $1.634\pm0.048$ \\
+
+LogReg & 0.4 & $0.797\pm0.016$ & $642.361\pm43.747$ & $2.250\pm0.127$ & $1.116\pm0.069$ \\
+
+\midrule
+
+MLP & 0.1 & $0.911\pm0.005$ & $2251.964\pm68.744$ & $8.000\pm0.245$ & $2.252\pm0.096$ \\
+
+MLP & 0.2 & $0.892\pm0.003$ & $1311.243\pm46.745$ & $4.480\pm0.192$ & $1.901\pm0.060$ \\
+
+MLP & 0.4 & $0.842\pm0.003$ & $531.593\pm39.188$ & $2.380\pm0.084$ & $1.413\pm0.021$ \\
+
+\bottomrule
+
+\end{tabular}
+
+}
+
+\end{table}
+
+\FloatBarrier
+
+
+
+\begin{figure}[t]
+
+\centering
+
+\begin{minipage}{0.48\linewidth}
+
+  \centering
+
+  \includegraphics[width=\linewidth]{figures/auc_vs_noise_logreg.png}
+
+  {\small (a) LogReg}
+
+\end{minipage}\hfill
+
+\begin{minipage}{0.48\linewidth}
+
+  \centering
+
+  \includegraphics[width=\linewidth]{figures/auc_vs_noise_mlp.png}
+
+  {\small (b) MLP}
+
+\end{minipage}
+
+\caption{AUC vs.\ noise rate for LogReg and MLP (per-seed curves).}
+
+\label{fig:auc}
+
+\end{figure}
+
+
+
+\begin{figure}[t]
+
+\centering
+
+\begin{minipage}{0.48\linewidth}
+
+  \centering
+
+  \includegraphics[width=\linewidth]{figures/topk_enrichment_logreg_k100.png}
+
+  {\small (a) LogReg}
+
+\end{minipage}\hfill
+
+\begin{minipage}{0.48\linewidth}
+
+  \centering
+
+  \includegraphics[width=\linewidth]{figures/topk_enrichment_mlp_k100.png}
+
+  {\small (b) MLP}
+
+\end{minipage}
+
+\caption{Top-$K$ enrichment at $K=100$ vs.\ noise rate.}
+
+\label{fig:enrichment}
+
+\end{figure}
+
+
+
+\section{Discussion}
+
+\subsection{Why Self-Influence Works for Synthetic Noise Detection}
+
+Self-influence under TracIn aggregates gradient magnitudes across training checkpoints. A mislabeled example requires the model to reduce loss for an input-label pair that conflicts with the dominant data structure. This typically results in consistently higher gradients for these points, producing larger self-influence scores \cite{Pruthi2020TracIn}. In this context, self-influence serves as a proxy for the difficulty encountered by the model in fitting a given example.
+
+
+
+A key practical detail is that the sign of influence is not the primary signal in this context. Positive self-influence values are observed for both clean and noisy points; separability is driven by magnitude differences rather than sign changes.
+
+
+
+\subsection{What This Does and Does Not Claim}
+
+This evaluation addresses the core question of whether noisy points are more influential under the following conditions:
+
+\begin{itemize}[leftmargin=*, topsep=2pt, itemsep=2pt]
+
+  \item synthetic symmetric noise,
+
+  \item influence defined via TracIn self-influence,
+
+  \item two representative architectures.
+
+\end{itemize}
+
+No claim of equivalence to Hessian-based influence functions is made, nor is it asserted that self-influence directly measures generalization harm on test loss. Instead, the results demonstrate that self-influence is effective for identifying corrupted training labels in this controlled setting.
+
+
+
+\section{Limitations and Future Work}
+
+\textbf{Noise model.} Only symmetric random label noise is tested in this study. Real-world noise is often class-conditional or feature-dependent; asymmetric noise may be harder to detect and represents a natural extension.
+
+
+
+\textbf{Statistical power.} While multiple seeds are used, increasing the number of runs would yield tighter uncertainty estimates, especially for high noise rates.
+
+
+
+\textbf{Influence estimator choice.} TracIn is checkpoint-based and does not compute second-order IF quantities. A useful extension would be a small-scale comparison to a Hessian-based IF implementation, for example on smaller subsets or only for logistic regression, to triangulate conclusions.
+
+
+
+
+
+
+\section{Reproducibility / Implementation Details}
+
+  \textbf{Software.} The project uses PyTorch 2.8.0, torchvision 0.23.0, and Captum 0.8.0 (see \texttt{environment.md}). Experiments are conducted in a Python 3.9.6 virtual environment.
+
+
+
+\textbf{Seeds.} For each run, the code sets Python \texttt{random}, NumPy, and PyTorch random number generator seeds; no additional deterministic flags are enabled.
+
+
+
+\textbf{Commands.} Main sweep: \texttt{python3 -m src.run\_experiments}; influence: loop over models/noise/seeds with \texttt{python3 -m src.influence}; plots: \texttt{python3 -m src.make\_plots}, \texttt{python3 -m src.topk\_analysis}, \texttt{python3 -m src.topk\_bottomk\_analysis}, \texttt{python3 -m src.effect\_size\_analysis}. Size sweep: \texttt{python3 -m src.size\_sweep --sizes 5000 10000 20000 40000 60000}.
+
+
+
+\textbf{Outputs.} Results are saved under \texttt{results/runs/<model>/noise\_<x>/seed\_<s>/} with checkpoints in \texttt{checkpoints/} and influence outputs in \texttt{influence/}. Aggregated tables and plots live under \texttt{results/plots/**}.
+
+
+
+\section{Conclusion}
+
+I evaluated Captum’s TracInCPFast self-influence as a tool for detecting synthetic label noise on FashionMNIST. Across logistic regression and a one-hidden-layer MLP, noisy training points consistently receive higher self-influence scores than clean points, yielding high AUC and strong top-$K$ enrichment across noise levels. In the size sweep, AUC increases with training size from 5k to 60k; I do not observe a clear plateau within this range. Overall, TracIn self-influence provides a simple, scalable, and effective influence-based indicator for identifying corrupted training labels in controlled synthetic noise settings.
+
+
+
+\bibliography{references}
+
+\bibliographystyle{icml2025}
+
+
+
+\end{document}

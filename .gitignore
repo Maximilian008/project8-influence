@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Large data files (download separately)
+data/
+
+# Experiment runs (large, reproducible from code)
+results/runs/
+results/size_sweep/*/runs/
+
+# Old drafts and internal notes
+archive/
+
+# Temporary files
+*.tmp
+*.bak
+*.log
+
+# Overleaf export zip (redundant)
+*.zip
+REPORT_NOTES.md
